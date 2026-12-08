@@ -1,98 +1,123 @@
-# Concept redesign: from BPM classification to a genuine ECG research pipeline
+# Project methodology and ECG extension
 
-## 1. Correct project identity
+## 1. Project objective
 
-The existing ESP32 + MAX30100 build is an **optical pulse / heart-rate classification prototype**. It should be presented that way. It is not technically correct to claim that this hardware captures ECG or diagnoses arrhythmia.
+The project explores an embedded heart-rate classification workflow using ECG-derived BPM data, a lightweight neural network developed with Edge Impulse, and an ESP32-based pulse-monitoring prototype.
 
-There are two valid directions. Choose one and keep the dataset, sensor, model input, firmware and project title consistent.
+The project has two connected parts:
 
-## 2. Track A — retain the existing hardware (smallest honest change)
+- **Offline model-development workflow:** ECG recordings from the MIT-BIH Arrhythmia Database are processed to derive BPM values. BPM data is used in the Edge Impulse model-development workflow.
+- **Live embedded workflow:** an ESP32 reads pulse-rate information from a MAX30100 PPG sensor, forms a BPM input window and executes the integrated Edge Impulse model interface.
 
-**Suggested title:** AI-Enhanced Heart-Rate Classification using PPG and ESP32.
+The current model input is BPM values. It is not a raw ECG waveform input.
 
-### Pipeline
+## 2. Dataset source and BPM derivation
 
-1. MAX30100 emits optical PPG measurements.
-2. ESP32 services the sensor and obtains a pulse-rate estimate.
-3. Firmware rejects invalid readings and buffers a fixed-length BPM sequence.
-4. Optional ML model receives that exact BPM sequence.
-5. Firmware displays the BPM, a simplified rate category and (if installed) the model class/confidence.
+The ECG source dataset is the [MIT-BIH Arrhythmia Database](https://physionet.org/content/mitdb/1.0.0/) hosted by PhysioNet.
 
-### What the model can learn
+ECG recordings contain electrical cardiac activity over time. Beat timing can be derived from detected R-peaks. The interval between consecutive R-peaks is the RR interval.
 
-If trained on BPM sequences, the model can learn patterns in heart-rate values. It cannot learn ECG waveform morphology from BPM alone, and it cannot reliably distinguish all arrhythmias. If only three fixed BPM ranges are used to generate labels, a machine-learning model may simply approximate those same thresholds; a transparent rule-based classifier may be more appropriate.
+For an RR interval expressed in seconds, the corresponding instantaneous heart rate can be calculated as:
 
-### Possible improvement without changing sensor
-
-Research pulse-to-pulse interval variability from the PPG waveform, add signal-quality checks and compare regularity features across a window. Describe any output as an **irregular-pulse screening indicator for research**, not an ECG arrhythmia diagnosis. PPG pulse intervals can differ from ECG RR intervals, particularly with motion or poor perfusion.
-
-## 3. Track B — build a genuine ECG arrhythmia research prototype
-
-**Suggested title:** Edge-AI ECG Beat Classification on ESP32.
-
-This direction requires a compatible ECG front end at runtime. A single-lead ECG front-end module (for example, an AD8232-based board) may be used for an educational acquisition prototype, with appropriate electrode placement, analog conditioning and electrical-safety precautions. It is not a medical-grade diagnostic system. Do not connect a person to a mains-powered or otherwise unsafe circuit; use a properly designed, battery-powered and isolated acquisition setup, and follow the module manufacturer's safety guidance.
-
-### Offline training pipeline
-
-1. **Obtain ECG data:** use the MIT-BIH Arrhythmia Database from PhysioNet, preserving record IDs, subject IDs, sampling frequency and expert annotations.
-2. **Inspect signals:** read the waveform and annotation files with WFDB; verify channel selection, units, sampling frequency and annotation alignment.
-3. **Preprocess:** remove baseline wander and power-line interference where appropriate; apply a documented band-pass filter; detect signal clipping and poor-quality segments.
-4. **Create labelled examples:** use the database's expert beat annotations. If using an AAMI-style beat grouping, document the exact symbol-to-class mapping and how paced, unknown and excluded beats are handled. Do not create arrhythmia labels merely by thresholding BPM.
-5. **Segment beats or rhythm windows:** for beat classification, align fixed windows around annotated beats (for example, a documented pre-R/post-R sample window). For rhythm classification, use longer continuous windows and rhythm-level labels.
-6. **Split by subject/record:** keep all samples from a subject or recording in only one partition. Avoid random beat-level splitting that leaks near-duplicate beats into train and test.
-7. **Train and evaluate:** compare a baseline (such as engineered RR/morphology features) with a compact 1-D CNN or another suitable model. Report per-class precision, recall, F1, confusion matrix and subject-independent test performance.
-8. **Export:** quantize and export the selected model to an embedded C/C++ library only after confirming the target model input dimensions and preprocessing.
-
-### Real-time embedded pipeline
-
-1. ECG analog front end acquires a single-lead ECG signal.
-2. ESP32 samples the conditioned ECG at the documented sampling rate.
-3. Firmware applies the same filtering, normalization and segmentation used during training.
-4. Firmware constructs the exact waveform/feature tensor expected by the deployed model.
-5. The compact model runs locally on ESP32.
-6. The device displays the predicted research class, signal-quality state and confidence.
-7. If signal quality is poor or the input is out of distribution, show **unreliable / reacquire signal**, not a forced class.
-
-### Architecture
-
-```mermaid
-flowchart TD
-    A["MIT-BIH ECG + expert annotations"] --> B["WFDB loading and signal inspection"]
-    B --> C["Filtering and quality checks"]
-    C --> D["Annotation-aligned beat / rhythm windows"]
-    D --> E["Subject-independent train / validation / test split"]
-    E --> F["Train compact ECG classifier"]
-    F --> G["Evaluate per-class metrics and confusion matrix"]
-    G --> H["Quantize and export embedded model"]
-    I["ECG front end at runtime"] --> J["ESP32 ECG sampling"]
-    J --> K["Same preprocessing and segmentation"]
-    K --> L["On-device model inference"]
-    H --> L
-    L --> M["OLED / serial: research classification + signal quality"]
+```text
+BPM = 60 / RR_interval_seconds
 ```
 
-## 4. Critical consistency rule
+For example, an RR interval of 0.8 seconds corresponds to 75 BPM.
 
-The model must receive the same modality and compatible representation during training and deployment.
+The derived BPM values provide a compact numerical representation for the project's current model workflow. This representation does not retain the full ECG waveform, QRS morphology or all beat-level information represented by the database annotations.
 
-| Training input | Runtime input | Valid? |
-|---|---|---|
-| ECG waveform | ECG waveform with matching preprocessing | Yes, if sampling and tensor format match |
-| RR intervals from ECG | RR intervals derived from ECG | Potentially, if definitions and preprocessing match |
-| BPM sequences | BPM sequences from sensor | Potentially, if units/window/preprocessing match |
-| MIT-BIH ECG waveform | MAX30100 BPM | **No** |
-| MIT-BIH RR-derived BPM labels | Live PPG BPM | Not automatically; domain and feature compatibility must be demonstrated |
+## 3. Model development using Edge Impulse
 
-## 5. What must change before claiming arrhythmia detection
+The model is developed using Edge Impulse and uses BPM values as its input data. A lightweight neural network is selected for deployment on a microcontroller with limited memory and processing resources.
 
-- Replace or supplement the MAX30100 with a suitable ECG acquisition front end for the ECG track.
-- Build and version the WFDB preprocessing and annotation-to-label scripts.
-- Store the exact training configuration, model, class mapping and subject-wise split.
-- Ensure the firmware preprocessing and input tensor exactly match training.
-- Test the exported model on the ESP32 and record actual latency, RAM and Flash use.
-- Evaluate on held-out subjects/records and report per-class results.
-- Use careful wording: **research prototype / ECG beat classification**, not medical diagnosis.
+The general development sequence is:
 
-## 6. Recommendation
+1. Obtain ECG recordings from the MIT-BIH Arrhythmia Database.
+2. Process the ECG recordings to derive beat intervals and BPM values.
+3. Prepare the BPM data in the input format expected by the Edge Impulse project.
+4. Prepare the corresponding target labels for the model.
+5. Train and evaluate the lightweight neural network in Edge Impulse.
+6. Export the model as an Arduino/C++ inference library.
+7. Integrate the generated library into the ESP32 firmware.
 
-For the current repository and hardware, keep Track A as the implemented project and rename it to heart-rate classification. Do not claim the Track B ECG architecture is implemented until the ECG front end, dataset pipeline, compatible model and end-to-end ESP32 test are complete. This is more credible in an interview than overstating the project.
+The model's actual class labels, training configuration, dataset split and evaluation metrics are defined by the Edge Impulse project. Accuracy should be reported only from the model's documented evaluation results.
+
+## 4. Live ESP32 implementation
+
+The hardware prototype uses:
+
+- ESP32-WROOM-32
+- MAX30100 PPG sensor
+- SH1106 OLED display
+
+The MAX30100 measures optical pulse activity. The ESP32 obtains BPM readings through the MAX30100 library and collects them into a fixed-size input window.
+
+When the generated Edge Impulse inference library is available, the firmware passes the BPM window to the model using the Edge Impulse C++ inference interface. The predicted class and confidence score are reported through the serial interface and OLED.
+
+The live sensor measures PPG rather than ECG. The current firmware does not acquire live ECG waveforms.
+
+## 5. Why use a lightweight neural network?
+
+A rule-based BPM classifier can be implemented with simple threshold conditions. Such a method is suitable for basic low, normal and high heart-rate categorization.
+
+The Edge Impulse model provides an embedded-AI implementation path and can learn patterns across a sequence of BPM inputs when the training data and labels support those patterns. It also provides practical experience with dataset preparation, model training, model export and on-device inference.
+
+A neural network is not automatically superior to threshold-based logic. If the target labels are created only from fixed BPM thresholds, the model may simply reproduce those thresholds. The value of the model depends on the quality of the input features, labels, validation method and demonstrated performance.
+
+BPM-only classification also has an inherent limitation: different cardiac rhythms can have similar average heart rates. The current system therefore provides BPM-based classification rather than comprehensive ECG arrhythmia detection.
+
+## 6. Training and runtime input consistency
+
+The model must receive compatible inputs during training and deployment. Important properties include:
+
+- BPM units and numerical range
+- Input window length
+- Sample ordering and timing
+- Missing or invalid sample handling
+- Normalization and preprocessing
+- Class labels and class order
+
+The offline BPM values are derived from ECG recordings, while live BPM values are obtained from a PPG sensor. Both are represented in BPM, but the two acquisition methods can differ because of signal quality, pulse transit time, motion and measurement conditions. Their compatibility should be evaluated using representative data before making performance claims.
+
+## 7. Current scope
+
+| Item | Status |
+|---|---|
+| MIT-BIH ECG recordings used as source data | Used in the offline dataset workflow |
+| ECG-derived BPM values | Used as model data |
+| Edge Impulse lightweight neural network | Developed for BPM-based input |
+| Edge Impulse C++ inference interface | Integrated in firmware source |
+| ESP32 pulse-rate monitoring | Built and tested |
+| MAX30100 PPG sensor | Used for live BPM measurement |
+| SH1106 OLED output | Implemented |
+| Live ECG acquisition | Not part of the current prototype |
+| Raw ECG waveform inference | Not part of the current model input |
+
+## 8. Future ECG-based classification
+
+A more detailed ECG classification system can be developed by adding a dedicated ECG acquisition front end and changing the model input from BPM values to ECG waveform segments or richer ECG-derived features.
+
+Potential ECG features include:
+
+- RR intervals and their variation
+- Beat-to-beat timing patterns
+- QRS complex width and morphology
+- P-wave and T-wave characteristics, where signal quality permits
+- ECG waveform segments around annotated beats
+
+A robust extension would require:
+
+1. Loading MIT-BIH recordings and annotations with a suitable ECG processing workflow.
+2. Documenting filtering, R-peak detection and segmentation.
+3. Using the database's expert annotations to define beat or rhythm labels.
+4. Splitting training and test data by subject or record to reduce data leakage.
+5. Training and evaluating an ECG-compatible model using per-class metrics.
+6. Deploying an ECG acquisition front end with matching sampling and preprocessing on the ESP32.
+7. Testing the exported model on real embedded ECG input.
+
+This would allow the model to use information beyond average heart rate and could support more detailed research classification of cardiac rhythm patterns. It is a future extension, not part of the current BPM-based hardware implementation.
+
+## 9. Safety and intended use
+
+This project is an educational embedded-AI prototype. It is not clinically validated and is not intended for medical diagnosis, treatment or emergency decision-making. Model outputs and confidence scores should not be interpreted as a clinical diagnosis.
